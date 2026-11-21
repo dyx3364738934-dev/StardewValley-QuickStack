@@ -7,21 +7,22 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <!-- 游戏已搬家到 E:\SteamLibrary，旧 E:\steam 路径失效，2026-09-03 修正 -->
   <ItemGroup>
     <Reference Include="StardewModdingAPI">
-      <HintPath>E:\steam\steamapps\common\Stardew Valley\StardewModdingAPI.dll</HintPath>
+      <HintPath>E:\SteamLibrary\steamapps\common\Stardew Valley\StardewModdingAPI.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="StardewValley">
-      <HintPath>E:\steam\steamapps\common\Stardew Valley\Stardew Valley.dll</HintPath>
+      <HintPath>E:\SteamLibrary\steamapps\common\Stardew Valley\Stardew Valley.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="MonoGame.Framework">
-      <HintPath>E:\steam\steamapps\common\Stardew Valley\MonoGame.Framework.dll</HintPath>
+      <HintPath>E:\SteamLibrary\steamapps\common\Stardew Valley\MonoGame.Framework.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="xTile">
-      <HintPath>E:\steam\steamapps\common\Stardew Valley\xTile.dll</HintPath>
+      <HintPath>E:\SteamLibrary\steamapps\common\Stardew Valley\xTile.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

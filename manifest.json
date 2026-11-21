@@ -1,8 +1,8 @@
 {
   "Name": "Quick Stack",
   "Author": "Koko",
-  "Version": "1.0.0",
-  "Description": "一键将背包物品堆叠到附近箱子中的相同物品，类似泰拉瑞亚的 Quick Stack 功能",
+  "Version": "1.2.0",
+  "Description": "一键将背包物品堆叠并按同种亲和存入附近箱子空位，支持收藏锁定与精致存储联动",
   "UniqueID": "Koko.QuickStack",
   "EntryDll": "QuickStack.dll",
   "MinimumApiVersion": "4.0.0",

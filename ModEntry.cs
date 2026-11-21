@@ -26,6 +26,7 @@ namespace QuickStack
         public bool ShowNotification { get; set; } = true;
         public bool EnableAnimation { get; set; } = true;
         public bool AutoSortLinkedChests { get; set; } = true;
+        public bool DepositToEmptySlots { get; set; } = true;
         public bool EnableFavoriteLock { get; set; } = true;
         public SButton FavoriteKey { get; set; } = SButton.MouseMiddle;
     }
@@ -81,9 +82,12 @@ namespace QuickStack
 
             helper.Events.GameLoop.GameLaunched += (_, _) =>
             {
-                linkedChestsApi = helper.ModRegistry.GetApi<ILinkedChestsApi>("Koko.LinkedChests");
+                // 与上文：Entry 已完成事件注册，此时所有 Mod 已加载完毕
+                // 作用：优先获取精致存储 API，未安装时回退旧版 Linked Chests 以联动跨箱整理
+                linkedChestsApi = helper.ModRegistry.GetApi<ILinkedChestsApi>("Koko.RefinedStorage")
+                    ?? helper.ModRegistry.GetApi<ILinkedChestsApi>("Koko.LinkedChests");
                 if (linkedChestsApi != null)
-                    Monitor.Log("检测到 Linked Chests，一键堆叠后将自动触发联排整理。", LogLevel.Info);
+                    Monitor.Log("检测到联排存储 Mod，一键堆叠后将自动触发联排整理。", LogLevel.Info);
             };
         }
 
@@ -272,6 +276,7 @@ namespace QuickStack
             }
 
             int totalStacked = 0;
+            int depositedTotal = 0;
             int itemsStacked = 0;
             Vector2 playerPos = player.Position;
             var affectedChests = new HashSet<Chest>();
@@ -310,6 +315,17 @@ namespace QuickStack
                         break;
                     }
                 }
+
+                // 第二 pass：补满后还有剩 → 按距离存入空格（deposit）
+                if (backpackItem.Stack > 0 && config.DepositToEmptySlots)
+                {
+                    depositedTotal += DepositIntoEmptySlots(backpackItem, chestData, playerPos, location, stackOps, affectedChests);
+                    if (backpackItem.Stack <= 0)
+                    {
+                        player.Items[i] = null;
+                        itemsStacked++;
+                    }
+                }
             }
 
             // 生成动画（陆陆续续，3s 内收尾）
@@ -320,7 +336,7 @@ namespace QuickStack
             }
 
             // 联动 LinkedChests
-            if (totalStacked > 0 && linkedChestsApi != null && config.AutoSortLinkedChests)
+            if ((totalStacked + depositedTotal) > 0 && linkedChestsApi != null && config.AutoSortLinkedChests)
             {
                 foreach (var chest in affectedChests)
                     linkedChestsApi.TriggerSort(chest);
@@ -328,8 +344,9 @@ namespace QuickStack
 
             if (config.ShowNotification)
             {
-                if (totalStacked > 0)
-                    ShowHUDMessage($"堆叠了 {itemsStacked} 种物品，共 {totalStacked} 个");
+                if ((totalStacked + depositedTotal) > 0)
+                    ShowHUDMessage($"堆叠了 {itemsStacked} 种物品，共 {totalStacked} 个"
+                        + (depositedTotal > 0 ? $"，存入空位 {depositedTotal} 个" : ""));
                 else
                     ShowHUDMessage("没有可堆叠的物品");
             }
@@ -430,11 +447,81 @@ namespace QuickStack
                 if (item is StardewValley.Object obj && target is StardewValley.Object targetObj)
                     if (obj.Quality != targetObj.Quality) continue;
 
+                // 原版堆叠规则一票否决（腌制物跨果味、异质 modData 等进不来）
+                if (!item.canStackWith(target)) continue;
+
                 if (item.Stack >= item.maximumStackSize()) continue;
 
                 return item;
             }
             return null;
+        }
+
+        /// <summary>
+        /// 同种亲和：箱子里必须已经有这件东西（满不满不管），才配吃 deposit。
+        /// 箱子里没有的东西，Tab 无权开槽——那是“存入”，不是“整理”。
+        /// </summary>
+        private static bool ChestContains(Chest chest, Item target)
+        {
+            foreach (Item? item in chest.Items)
+            {
+                if (item == null) continue;
+                if (item.QualifiedItemId != target.QualifiedItemId) continue;
+                if (item is StardewValley.Object obj && target is StardewValley.Object targetObj)
+                    if (obj.Quality != targetObj.Quality) continue;
+                if (!item.canStackWith(target)) continue;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// deposit 白名单：只进普通/大箱子。祝尼魔箱的 Items 是本地影子
+        /// （真库存走全局，写进去等于丢黑洞），发货箱/礼物/冰箱/机器料斗同理。
+        /// </summary>
+        private static bool IsDepositTarget(Chest chest)
+        {
+            try
+            {
+                if (!chest.playerChest.Value) return false;
+                if (chest.fridge.Value || chest.giftbox.Value) return false;
+                var sp = chest.SpecialChestType;
+                return sp == Chest.SpecialChestTypes.None || sp == Chest.SpecialChestTypes.BigChest;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// 第二 pass：背包剩余堆按离玩家由近到远存入空格。
+        /// 返回实际存入个数；backpackItem.Stack 原地扣减，调用方负责置空。
+        /// maxStack=1 的家具/帽子等：每件独占一格，照存不误（武器/工具/收藏早被 ShouldExclude 拦了）。
+        /// </summary>
+        private int DepositIntoEmptySlots(Item backpackItem, Dictionary<Chest, Vector2> chestData, Vector2 playerPos, GameLocation location, List<StackOp> stackOps, HashSet<Chest> affectedChests)
+        {
+            int deposited = 0;
+            foreach (var chestEntry in chestData.OrderBy(kv => Vector2.Distance(playerPos, kv.Value)))
+            {
+                Chest chest = chestEntry.Key;
+                if (!IsDepositTarget(chest)) continue;
+                if (!ChestContains(chest, backpackItem)) continue;
+                for (int s = 0; s < chest.Items.Count && backpackItem.Stack > 0; s++)
+                {
+                    if (chest.Items[s] != null) continue;
+                    int put = Math.Min(backpackItem.Stack, backpackItem.maximumStackSize());
+                    if (put <= 0) break;
+                    // 同一件分身：preserve/modData 原样带过去，无跨物品污染
+                    var placed = backpackItem.getOne();
+                    placed.Stack = put;
+                    chest.Items[s] = placed;
+                    backpackItem.Stack -= put;
+                    deposited += put;
+                    affectedChests.Add(chest);
+                    if (config.EnableAnimation)
+                        stackOps.Add(new StackOp { Item = backpackItem, Amount = put, ChestPos = chestEntry.Value, Location = location });
+                }
+                if (backpackItem.Stack <= 0) break;
+            }
+            return deposited;
         }
 
         private static void ShowHUDMessage(string message)
